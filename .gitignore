@@ -1,0 +1,8 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+data/chroma_db/
+data/rendered_pages/
+*.db
