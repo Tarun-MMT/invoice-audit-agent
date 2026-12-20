@@ -20,7 +20,7 @@ for folder in (CONTRACTS_DIR, BILLS_DIR, RENDERED_DIR, CHROMA_DIR):
 
 load_dotenv(ROOT_DIR / ".env")
 
-FLASH_MODEL = "gemini-2.5-flash"
+FLASH_MODEL = "gemini-3.5-flash-lite"
 EMBED_MODEL = "gemini-embedding-001"
 
 T = TypeVar("T", bound=BaseModel)
