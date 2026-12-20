@@ -59,14 +59,19 @@ def generate_structured(contents: list, schema: Type[T], model: str = FLASH_MODE
             temperature=0.0,
         ),
     )
+    if response is None or not response.text:
+        raise ValueError("Gemini returned an empty response body.")
     return schema.model_validate_json(response.text)
 
 def get_embedding(text: str, model: str = EMBED_MODEL) -> list[float]:
-    """Generate a dense embedding vector for contract indexing or retrival."""
+    """Generate a dense embedding vector for contract indexing or retrieval."""
     client = get_gemini_client()
     res = call_with_retry(
         client.models.embed_content,
         model=model,
         contents=text,
     )
+    if res is None or not res.embeddings or not res.embeddings[0].values:
+        raise ValueError("Gemini returned an empty embedding response.")
     return res.embeddings[0].values
+
