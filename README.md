@@ -101,7 +101,7 @@ invoice-audit-agent/
 
 ### 1. Clone & Install Dependencies
 ```bash
-git clone https://github.com
+git clone https://github.com/Tarun-MMT/invoice-audit-agent
 cd invoice-audit-agent
 pip install -r requirements.txt
 ```
