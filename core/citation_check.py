@@ -1,3 +1,4 @@
+from decimal import Decimal
 import re
 from core.models import AuditFlag, ExtractedInvoice
 
@@ -51,7 +52,7 @@ def verify_contract_citations(text: str, retrieved_pages: list[dict]) -> dict:
         "is_valid": verified == len(matches),
     }
 
-def build_dispute_email(invoice: ExtractedInvoice, flags: list[AuditFlag], total_overcharge: float) -> str:
+def build_dispute_email(invoice: ExtractedInvoice, flags: list[AuditFlag], total_overcharge: Decimal) -> str:
     """Generate a formal accounts-payable dispute email citing each audit discrepancy."""
     bullet_lines = []
     for idx, flag in enumerate(flags, start=1):

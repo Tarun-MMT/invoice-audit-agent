@@ -174,6 +174,4 @@ if report:
                     paid_amount=inv.grand_total,
                     paid_date=inv.invoice_date,
                 )
-                st.success(
-                    f"Recorded `{inv.invoice_number}` in SQLite! Re-running audit on this bill will now catch it as a DUPLICATE_INVOICE."
-                )
+

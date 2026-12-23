@@ -5,6 +5,8 @@ from core.gemini_client import BILLS_DIR
 from core.hybrid_search import ContractRetriever
 from core.po_ledger import POLedger
 from generate_sample_data import seed_database
+from decimal import Decimal
+import time
 
 GROUND_TRUTH = [
     {
@@ -64,7 +66,7 @@ def run_benchmark() -> None:
 
         ok_status = report.status == case["expected_status"]
         ok_flags = detected_types == expected_types
-        ok_amount = abs(report.total_overcharge - case["expected_overcharge"]) < 0.05
+        ok_amount = abs(report.total_overcharge - case["expected_overcharge"]) <= Decimal("0.01")        
 
         status_hits += int(ok_status)
         flag_hits += int(ok_flags)
