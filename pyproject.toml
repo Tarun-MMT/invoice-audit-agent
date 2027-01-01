@@ -1,0 +1,23 @@
+﻿[project]
+name = "invoice-audit-agent"
+version = "1.0.0"
+description = "Agentic Indian GST Invoice & Contract Auditor with 3-Way PO/GRN Matching and Hybrid RRF"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "BLE001", "RUF012"]
+
+[tool.pyright]
+pythonVersion = "3.11"
+typeCheckingMode = "basic"
+include = ["core", "tests", "app.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:The `fitz` API is deprecated:FutureWarning"]
