@@ -25,23 +25,23 @@ An **Agentic Indian GST Invoice & Contract Auditor** built with **Python**, **Go
 
 ```mermaid
 flowchart TD
-    A[Invoice PDF / Scanned Image] --> B[Document Validation & Extraction]
-    B -->|Gemini Multimodal| C[Structured GST Invoice Model]
+    A["Invoice PDF / Scanned Image"] --> B["Document Validation & Extraction"]
+    B -->|"Gemini Multimodal"| C["Structured GST Invoice Model"]
     
-    C --> D[(SQLite PO Ledger)]
-    C --> E[Hybrid RRF Retriever]
+    C --> D[("SQLite PO Ledger")]
+    C --> E["Hybrid RRF Retriever"]
     
-    E <--> F[(ChromaDB Dense Index)]
-    E <--> G[(BM25 Sparse Index)]
+    E <--> F[("ChromaDB Dense Index")]
+    E <--> G[("BM25 Sparse Index")]
     
-    D & E --> H[Agentic Audit Engine]
-    H --> I[Citation & Provenance Verifier]
+    D & E --> H["Agentic Audit Engine"]
+    H --> I["Citation & Provenance Verifier"]
     
-    I --> J{Audit Verdict}
-    J -->|APPROVED| K[Step 1: Approve & Step 2: Settle]
-    J -->|FLAGGED / REJECTED / INSUFFICIENT| L[Exception Override Gate + Dispute Draft]
+    I --> J{"Audit Verdict"}
+    J -->|"APPROVED"| K["Step 1: Approve & Step 2: Settle"]
+    J -->|"FLAGGED / REJECTED / INSUFFICIENT"| L["Exception Override Gate + Dispute Draft"]
     
-    K & L --> M[(Tamper-Evident SQLite Audit Log)]
+    K & L --> M[("Tamper-Evident SQLite Audit Log")]
 ```
 
 ---
