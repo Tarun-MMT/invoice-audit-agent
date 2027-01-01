@@ -49,7 +49,7 @@ flowchart TD
 ## 📸 Demo & Walkthrough
 
 ### 🎥 Full Video Walkthrough
-https://githubusercontent.com
+https://github.com/user-attachments/assets/6e074b4d-3fac-44ac-baa1-4a1f92566b86
 
 ### 1. Approved Clean Invoice (`APPROVED`)
 ![Audit Approved Dashboard](docs/media/audit_approved.png)
