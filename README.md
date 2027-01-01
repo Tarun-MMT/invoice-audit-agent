@@ -48,7 +48,8 @@ flowchart TD
 
 ## 📸 Demo & Walkthrough
 
-> 🎥 **Full Video Walkthrough:** [`docs/media/demo_walkthrough.mp4`](docs/media/demo_walkthrough.mp4)
+### 🎥 Full Video Walkthrough
+https://githubusercontent.com
 
 ### 1. Approved Clean Invoice (`APPROVED`)
 ![Audit Approved Dashboard](docs/media/audit_approved.png)
@@ -59,7 +60,6 @@ flowchart TD
 ### 3. Verified Contract Citation & Provenance
 ![Citation Evidence Panel](docs/media/citation_evidence.png)
 
----
 
 ## 📂 Project Structure
 
