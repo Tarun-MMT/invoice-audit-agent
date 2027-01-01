@@ -1,76 +1,63 @@
-# 🧾 Agentic Invoice & Contract Auditor
+# 🧾 Invoice Audit Agent
 
-An end-to-end **Agentic Accounts Payable (AP) Reconciliation & Compliance Pipeline** that automates Indian GST invoice auditing by combining **Multimodal LLM Extraction**, **Deterministic SQLite 3-Way Purchase Order (PO) Checks**, and **Live Hybrid RRF (Dense Cosine + Okapi BM25) Contract Verification**.
+[![Python 3.11+](https://shields.io)](https://python.org)
+[![Streamlit](https://shields.io)](https://streamlit.io)
+[![Google Gemini](https://shields.io)](https://google.dev)
+[![Docker](https://shields.io)](Dockerfile)
+[![License](https://shields.io)](LICENSE)
 
-Built to eliminate LLM hallucination on financial math and database lookups by pairing strict **Pydantic** structured schemas with deterministic SQLite verification, citation-grounded contract reasoning, and a **Streamlit Human-in-the-Loop (HITL)** review workbench.
+An **Agentic Indian GST Invoice & Contract Auditor** built with **Python**, **Google Gemini**, **Hybrid RRF (Dense + BM25)**, **ChromaDB**, **SQLite**, and **Streamlit**. It performs multimodal invoice extraction (PDFs and scanned images), **3-Way Purchase Order (PO) reconciliation**, and **citation-grounded contract compliance verification** with Human-in-the-Loop (HITL) settlement governance.
+
+---
+
+## ✨ Key Features
+
+- **Multimodal GST Invoice Extraction:** Parses native PDFs and scanned invoice images via **Google Gemini** (`gemini-3.5-flash-lite`), extracting vendor GSTINs, PO references, line items, unit rates, and GST math.
+- **SQLite 3-Way PO Reconciliation & Ledger (`core/po_ledger.py`):** Validates billed quantities, unit prices, and tax rates against approved Purchase Orders while preventing duplicate invoice payments across vendors.
+- **Hybrid RRF Contract Retrieval (`core/hybrid_search.py`):** Combines dense vector embeddings (**ChromaDB** + `text-embedding-004`) with lexical keyword search (**BM25**) using Reciprocal Rank Fusion to retrieve exact SKU rate cards and surcharge clauses.
+- **Verified Citation & Provenance Engine (`core/citation_check.py`):** Cross-checks every flagged discrepancy against contract evidence—explicitly labeling findings as `SUPPORTED`, `CONTRADICTED`, or `INSUFFICIENT_EVIDENCE` with page numbers, clause references, and SHA-256 file provenance.
+- **HITL Governance & Tamper-Evident Audit Log:** Enforces two-step exception approval, written reviewer justifications for flagged invoices, SHA-256 hash-chain audit log integrity checks, and 7-year (2,555-day) retention purging.
+- **Automated Dispute & Export Suite:** Generates copy-pasteable vendor dispute notices alongside downloadable **JSON** and **Markdown** audit reports.
 
 ---
 
 ## 🏗️ System Architecture
 
-```text
-  [Vendor Invoice (PDF / PNG / JPG)]
-                 │
-                 ▼  (150 DPI Render via PyMuPDF)
-  ┌──────────────────────────────────────────────────────┐
-  │  Step 1: Multimodal Structured Extraction            │
-  │  Gemini 3.5 Flash-Lite + Pydantic (`ExtractedInvoice`)│
-  └─────────────────────────┬────────────────────────────┘
-                            │
-                            ▼
-  ┌──────────────────────────────────────────────────────┐
-  │  Step 2: Deterministic SQLite Ledger Reconciliation  │
-  │  • Duplicate Invoice ID Check (`paid_invoices`)      │
-  │  • 3-Way PO SKU, Unit Price & Quantity Check         │
-  └─────────────────────────┬────────────────────────────┘
-                            │  (Triggered on unknown SKUs, surcharges,
-                            │   price hikes, or quantity mismatches)
-                            ▼
-  ┌──────────────────────────────────────────────────────┐
-  │  Step 3: Agentic Hybrid RRF Contract Retrieval       │
-  │  Dense Cosine (`gemini-embedding-001` + ChromaDB)    │
-  │       + Sparse Lexical (`Okapi BM25`)                │
-  │  ──► Reciprocal Rank Fusion (k=60) ──► Clause Audit  │
-  └─────────────────────────┬────────────────────────────┘
-                            │
-                            ▼
-  ┌──────────────────────────────────────────────────────┐
-  │  Step 4: Citation Guardrail & HITL Workbench         │
-  │  • `[Contract.pdf, Page X]` Metadata + Overlap Check │
-  │  • Auto-Drafted Vendor Dispute Email                 │
-  │  • Streamlit Review UI + SQLite Settlement Persistence│
-  └──────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    A[Invoice PDF / Scanned Image] --> B[Document Validation & Extraction]
+    B -->|Gemini Multimodal| C[Structured GST Invoice Model]
+    
+    C --> D[(SQLite PO Ledger)]
+    C --> E[Hybrid RRF Retriever]
+    
+    E <--> F[(ChromaDB Dense Index)]
+    E <--> G[(BM25 Sparse Index)]
+    
+    D & E --> H[Agentic Audit Engine]
+    H --> I[Citation & Provenance Verifier]
+    
+    I --> J{Audit Verdict}
+    J -->|APPROVED| K[Step 1: Approve & Step 2: Settle]
+    J -->|FLAGGED / REJECTED / INSUFFICIENT| L[Exception Override Gate + Dispute Draft]
+    
+    K & L --> M[(Tamper-Evident SQLite Audit Log)]
 ```
 
 ---
 
-## ✨ Key Engineering Highlights
+## 📸 Demo & Walkthrough
 
-* **Strict Schema Enforcement (`core/models.py`):** Uses Gemini `response_schema` with Pydantic v2 (`ExtractedInvoice`, `LineItem`, `AuditFlag`, `AuditReport`) to guarantee type-safe JSON extraction across header fields, GSTINs, SKUs, tax rates, and line totals.
-* **Deterministic + Agentic Separation (`core/audit_engine.py` & `core/po_ledger.py`):** Offloads duplicate invoice detection and GST overcharge arithmetic to SQLite and Python, invoking the LLM + RAG pipeline dynamically only when policy or contract clause interpretation is required.
-* **Live Hybrid RRF Contract Search (`core/hybrid_search.py`):** Fuses semantic embeddings (`gemini-embedding-001` in ChromaDB) with exact lexical matching (`Okapi BM25`) via Reciprocal Rank Fusion so exact identifiers (`SKU-NET-01`, `FEE-RUSH-99`, `Section 4.2`) rank accurately alongside semantic policy queries.
-* **Citation Grounding Guardrail (`core/citation_check.py`):** Verifies every `[Filename.pdf, Page X]` reference against retrieved page metadata and lexical overlap before surfacing findings or drafting vendor dispute notices.
-* **Human-in-the-Loop Workbench (`app.py`):** Interactive Streamlit dashboard featuring sample GST test bills, custom invoice/contract PDF uploads, step-by-step agent reasoning traces, auto-generated dispute emails, and one-click SQLite ledger recording.
+> 🎥 **Full Video Walkthrough:** [`docs/media/demo_walkthrough.mp4`](docs/media/demo_walkthrough.mp4)
 
----
+### 1. Approved Clean Invoice (`APPROVED`)
+![Audit Approved Dashboard](docs/media/audit_approved.png)
 
-## 📊 End-to-End Evaluation Benchmark
+### 2. Flagged / Rejected Discrepancy (`REJECTED`)
+![Audit Rejected Dashboard](docs/media/audit_rejected.png)
 
-Evaluated across 5 realistic Indian GST invoice scenarios (`benchmark.py`):
-
-| Test Invoice | Scenario Tested | Predicted Verdict | Discrepancy Flag | Billed Overcharge (INR) | Expected Overcharge (INR) | Latency | Result |
-| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `INV-APEX-8842_clean.pdf` | Valid 3-way PO & contract match | `APPROVED` | `None` | ₹0.00 | ₹0.00 | 3.11s | ✅ PASS |
-| `INV-APEX-8801_duplicate.pdf` | Already-settled duplicate invoice ID | `REJECTED` | `DUPLICATE_INVOICE` | ₹12,390.00 | ₹12,390.00 | 2.40s | ✅ PASS |
-| `INV-APEX-8850_price_hike.pdf` | Unit rate overcharge (`₹1,450` vs `₹1,200`) | `FLAGGED_FOR_REVIEW` | `PRICE_OVERCHARGE` | ₹1,475.00 | ₹1,475.00 | 6.81s | ✅ PASS |
-| `INV-VELO-3019_surcharge.pdf` | Prohibited express fuel/rush surcharge | `FLAGGED_FOR_REVIEW` | `UNAUTHORIZED_FEE` | ₹2,950.00 | ₹2,950.00 | 5.86s | ✅ PASS |
-| `INV-VELO-3025_qty_mismatch.pdf` | Quantity overbilling (`15` vs `10` units) | `FLAGGED_FOR_REVIEW` | `QUANTITY_MISMATCH` | ₹50,150.00 | ₹50,150.00 | 4.56s | ✅ PASS |
-
-### Summary Metrics
-* **Verdict Classification Accuracy:** `5/5 (100.0%)`
-* **Discrepancy Type Precision:** `5/5 (100.0%)`
-* **Exact Overcharge Math Accuracy:** `5/5 (100.0%)`
-* **Mean End-to-End Audit Latency:** `4.55s / invoice`
+### 3. Verified Contract Citation & Provenance
+![Citation Evidence Panel](docs/media/citation_evidence.png)
 
 ---
 
@@ -78,51 +65,127 @@ Evaluated across 5 realistic Indian GST invoice scenarios (`benchmark.py`):
 
 ```text
 invoice-audit-agent/
-├── app.py                     # Streamlit Human-in-the-Loop (HITL) audit workbench
-├── benchmark.py               # Automated 5-scenario accuracy & latency benchmark
-├── generate_sample_data.py    # Offline generator for SQLite POs, contracts & GST bills
-├── requirements.txt           # Project dependencies
-├── .env.example               # Environment variable template
+├── app.py                        # Streamlit web application & HITL governance UI
+├── benchmark.py                  # Isolated evaluation runner across 105 synthetic scenarios
+├── generate_sample_data.py       # Deterministic seeder for SQLite POs, contracts, bills & benchmark suite
 ├── core/
-│   ├── models.py              # Pydantic v2 schemas for extraction & audit reports
-│   ├── gemini_client.py       # Google GenAI SDK wrapper with 429/503 retry backoff
-│   ├── po_ledger.py           # SQLite Purchase Order & duplicate invoice ledger
-│   ├── hybrid_search.py       # Multimodal PDF ingestion + live Dense/BM25 RRF search
-│   ├── citation_check.py      # [Contract.pdf, Page X] verifier & dispute email builder
-│   └── audit_engine.py        # Multi-step agentic reconciliation orchestrator
-└── data/
-    ├── contracts/             # Vendor Master Supply Agreements & Rate Cards (PDF)
-    └── sample_bills/          # Sample GST invoices for testing & benchmarking (PDF)
+│   ├── audit_engine.py           # Core agentic audit workflow & discrepancy detection
+│   ├── citation_check.py         # Grounding & provenance verification for contract citations
+│   ├── config.py                 # Central environment & security configuration
+│   ├── exceptions.py             # Custom domain & validation exceptions
+│   ├── gemini_client.py          # Google Gemini API client with retry & telemetry tracking
+│   ├── health.py                 # System & dependency health checks
+│   ├── hybrid_search.py          # Hybrid RRF (ChromaDB dense + BM25 sparse) contract retriever
+│   ├── interfaces.py             # Protocol/repository abstractions
+│   ├── models.py                 # Pydantic data models & decimal currency helpers
+│   ├── observability.py          # Token usage, latency & cost telemetry
+│   ├── po_ledger.py              # SQLite PO ledger, duplicate guard & hash-chain audit log
+│   ├── security.py               # Upload sanitization & prompt injection defenses
+│   └── workflow_service.py       # Approval, settlement & Markdown report formatting services
+├── data/
+│   ├── contracts/                # Vendor Master Supply Agreements & SLAs (PDF)
+│   ├── sample_bills/             # Baseline demo GST invoices
+│   ├── synthetic_benchmark/      # 105 deterministic synthetic test cases + manifest
+│   └── chroma_db/                # Persisted vector & BM25 indexes
+├── docs/
+│   └── media/                    # UI screenshots & demo walkthrough video
+├── tests/                        # Pytest unit, security, retrieval & workflow test suite
+├── Dockerfile                    # Container build definition
+├── DEPLOYMENT.md                 # Production deployment guide
+├── security.md                   # Security architecture & threat model
+├── pyproject.toml                # Ruff & tooling configuration
+└── requirements.txt              # Python dependencies
 ```
 
 ---
 
-## 🚀 Quickstart Setup
+## 🚀 Getting Started
 
-### 1. Clone & Install Dependencies
+### 1. Clone the Repository
 ```bash
-git clone https://github.com/Tarun-MMT/invoice-audit-agent
+git clone https://github.com
 cd invoice-audit-agent
+```
+
+### 2. Create a Virtual Environment & Install Dependencies
+```bash
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# macOS / Linux
+source .venv/bin/activate
+
 pip install -r requirements.txt
 ```
 
-### 2. Configure Your Gemini API Key
-Create a `.env` file in the project root (see `.env.example`):
+### 3. Configure Environment Variables
+Create a `.env` file in the project root:
 ```env
-GEMINI_API_KEY=your_google_ai_studio_api_key
-```
+GEMINI_API_KEY=your_gemini_api_key_here
 
-### 3. Seed Sample Contracts, SQLite POs & Test Invoices
+# Optional overrides (defaults shown below)
+GEMINI_EXTRACTION_MODEL=gemini-3.5-flash-lite
+GEMINI_EMBEDDING_MODEL=text-embedding-004
+AUDIT_APP_PIN=
+```
+*(Setting `AUDIT_APP_PIN` enables the AP Reviewer PIN login screen before entering the workspace.)*
+
+### 4. Seed Sample Data & Benchmark Fixtures
+Run the deterministic data generator to populate the SQLite PO ledger (`PO-2026-101`, `PO-2026-102`), 2 vendor contracts, 5 baseline demo bills, and the 105-scenario synthetic benchmark dataset:
 ```bash
 python generate_sample_data.py
 ```
 
-### 4. Launch the Streamlit Audit Workbench
+### 5. Launch the Streamlit Application
 ```bash
 streamlit run app.py
 ```
 
-### 5. Run the Evaluation Benchmark
+---
+
+## 📊 Evaluation Benchmark
+
+The repository includes an isolated, reproducible benchmark suite (`benchmark.py`) spanning **105 deterministic scenarios** across **12 edge-case categories** (`clean_match`, `price_overcharge`, `quantity_mismatch`, `duplicate_invoice`, `cross_vendor_collision`, `incorrect_gst_rate`, `incorrect_gst_math`, `simultaneous_discrepancies`, `missing_po_evidence`, `contradictory_or_unknown_contract`, `scanned_image_invoice`, and `malformed_corrupt_pdf`).
+
 ```bash
 python benchmark.py
 ```
+
+| Metric | Result | Notes |
+| :--- | :---: | :--- |
+| **Verdict Accuracy / Macro-F1** | `59.82%` / `0.4699` | Evaluated on Free Tier (`15 RPM` quota limit) |
+| **Discrepancy Flag Micro P / R / F1** | `0.5690` / `0.7021` / `0.6286` | Precision / Recall / F1 across multi-label flags |
+| **Monetary Mean Absolute Error** | `INR 316.69` | Overcharge & exposure estimation accuracy |
+| **End-to-End Latency (p50 / p95 / p99)** | `5.48s` / `13.74s` / `14.99s` | Includes multimodal extraction, RRF search & verification |
+
+> **Note:** Benchmark runs output reproducible JSON and Markdown reports to `data/benchmark_reports/`. Using a paid-tier Gemini API key avoids Free Tier `429 RESOURCE_EXHAUSTED` (15 RPM) throttling during full 105-invoice batch runs.
+
+---
+
+## 🧪 Testing & Code Quality
+
+Run the automated test suite covering citation grounding, 3-way PO matching, tax edge cases, retrieval isolation, and prompt-injection defenses:
+
+```bash
+# Run pytest suite
+pytest
+
+# Run linter
+ruff check .
+```
+
+---
+
+## 🐳 Docker & Documentation
+
+- **Docker:** Build and run using the included [`Dockerfile`](Dockerfile) (see [`DEPLOYMENT.md`](DEPLOYMENT.md) for full instructions).
+- **Security:** See [`security.md`](security.md) for upload validation, prompt injection mitigation, and audit log hash-chain details.
+- **Changelog:** See [`CHANGELOG.md`](CHANGELOG.md) for version history.
+
+---
+
+## 📄 License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
