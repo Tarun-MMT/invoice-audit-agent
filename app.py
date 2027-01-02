@@ -1,11 +1,12 @@
 import hashlib
+import hmac
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from core.audit_engine import InvoiceAuditEngine
-from core.config import BILLS_DIR, CONTRACTS_DIR, DEFAULT_CONFIG
+from core.config import BILLS_DIR, CONTRACTS_DIR, DATA_DIR, DEFAULT_CONFIG
 from core.exceptions import DocumentValidationError, DuplicateSettlementError
 from core.hybrid_search import ContractRetriever
 from core.models import AuditReport
@@ -16,6 +17,8 @@ from core.workflow_service import (
     save_validated_upload,
     settle_invoice_payment,
 )
+
+UPLOADED_BILLS_DIR = DATA_DIR / "uploaded_bills"
 
 st.set_page_config(
     page_title="Agentic Invoice & Contract Auditor",
@@ -28,7 +31,7 @@ if required_pin and not st.session_state.get("authenticated_user"):
     pin_in = st.text_input("Enter AP Reviewer Access PIN", type="password")
     role_in = st.selectbox("Select Role", ["AP_REVIEWER", "FINANCE_ADMIN"])
     if st.button("Unlock Workspace", type="primary"):
-        if pin_in == required_pin:
+        if hmac.compare_digest(pin_in, required_pin):
             st.session_state["authenticated_user"] = role_in
             st.rerun()
         else:
@@ -59,16 +62,22 @@ with st.sidebar:
         "Upload New Contract PDF(s)", type=["pdf"], accept_multiple_files=True
     )
     if uploaded_contracts:
+        indexed_hashes: set[str] = st.session_state.setdefault("indexed_contract_hashes", set())
         for file in uploaded_contracts:
+            raw_bytes = file.getvalue()
+            file_digest = hashlib.sha256(raw_bytes).hexdigest()
+            if file_digest in indexed_hashes:
+                continue
             try:
                 dest = save_validated_upload(
-                    file.getvalue(),
+                    raw_bytes,
                     file.name,
                     target_dir=CONTRACTS_DIR,
                     allowed_exts={".pdf"},
                     max_pages=DEFAULT_CONFIG.max_contract_pages,
                 )
                 chunks_indexed = retriever.index_contract(dest)
+                indexed_hashes.add(file_digest)
                 st.success(f"Indexed `{dest.name}` ({chunks_indexed} clause chunks)")
             except DocumentValidationError as upload_err:
                 st.error(f"Rejected `{file.name}`: {upload_err}")
@@ -96,7 +105,7 @@ with st.sidebar:
     if st.button("Reset Demo Ledger & Re-seed", disabled=not confirm_reset):
         from generate_sample_data import seed_database
 
-        seed_database()
+        seed_database(reset=True)
         st.session_state.pop("last_report", None)
         st.session_state.pop("last_bill_hash", None)
         st.session_state.pop("approved_report_hash", None)
@@ -152,7 +161,7 @@ else:
                 target_bill_path = save_validated_upload(
                     uploaded_bill.getvalue(),
                     uploaded_bill.name,
-                    target_dir=BILLS_DIR,
+                    target_dir=UPLOADED_BILLS_DIR,
                     allowed_exts={".pdf", ".png", ".jpg", ".jpeg"},
                     max_pages=DEFAULT_CONFIG.max_bill_pages,
                 )
@@ -283,7 +292,6 @@ if report is not None and report.invoice is not None:
                         )
                         st.markdown(f"**Explanation:** {flag.explanation}")
 
-                    # Items #94 & #102: Never label unverified citations as verified; show contract evidence beside finding
                     with col_evidence:
                         if flag.citation:
                             if flag.support_status == "SUPPORTED":

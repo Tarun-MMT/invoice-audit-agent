@@ -8,7 +8,7 @@
 
 ### Local Environment
 ```bash
-git clone https://github.com
+git clone https://github.com/Tarun-MMT/invoice-audit-agent
 cd invoice-audit-agent
 conda create -n invoice-audit python=3.11.18 -y
 conda activate invoice-audit
@@ -24,7 +24,7 @@ streamlit run app.py
 ```bash
 docker build -t invoice-audit-agent:latest .
 docker run -d --name invoice-audit -p 8501:8501 --env-file .env \
-  -v "$(pwd)/data:/app/data" \
+  -v "$(pwd)/data:/app/data" -v "(pwd)/chroma_db:/app/chroma_db" \
   invoice-audit-agent:latest
 ```
 
@@ -36,9 +36,9 @@ docker run -d --name invoice-audit -p 8501:8501 --env-file .env \
 ## 4. Backup and Recovery Procedures
 1. **Online Backup (Safe While Running):**
 ```bash
-mkdir -p backups/\$(date +%F)
-python -c "import sqlite3; s=sqlite3.connect('data/po_ledger.db'); d=sqlite3.connect('backups/\$(date +%F)/po_ledger.db'); s.backup(d); d.close(); s.close()"
-tar -czf backups/\$(date +%F)/chroma_db.tar.gz chroma_db/ data/contracts/
+mkdir -p backups/$(date +%F)
+python -c "import sqlite3; s=sqlite3.connect('data/po_ledger.db'); d=sqlite3.connect('backups/$(date +%F)/po_ledger.db'); s.backup(d); d.close(); s.close()"
+tar -czf backups/$(date +%F)/chroma_db.tar.gz chroma_db/ data/contracts/
 ```
 2. **Recovery:** Stop the Streamlit service, restore `data/po_ledger.db` and `chroma_db/` (or rebuild ChromaDB from `data/contracts/`), and verify with `python -m core.health --require-api-key`.
 

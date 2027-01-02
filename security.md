@@ -7,4 +7,4 @@
 - **Upload Resource Limits (#145):** Uploads are capped at 10 MB, validated by magic bytes (`%PDF` / Pillow image verification), page-count bounded, and saved under SHA-256-suffixed sanitized filenames.
 - **Access Control (#146):** Setting `AUDIT_APP_PIN` enables role-gated workspace authentication (`AP_REVIEWER` / `FINANCE_ADMIN`).
 - **Audit Log Integrity & Retention (#147, #148):** Every row in `audit_history` is SHA-256 hash-chained (`verify_audit_log_integrity()`), and `purge_expired_records(retention_days=2555)` enforces a 7-year GST retention policy.
-- **Dependency Scanning (#149):** Run `pip-audit` locally or via `.github/workflows/security-scan.yml` to detect known CVEs.
+- **Dependency Scanning (#149):** Run `pip-audit` locally or via `.github/workflows/ci.yml` to detect known CVEs.

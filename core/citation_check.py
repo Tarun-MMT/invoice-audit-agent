@@ -38,7 +38,10 @@ def verify_citation_existence(text: str, retrieved_pages: list[dict]) -> dict[st
     for doc in retrieved_pages or []:
         src = str(doc.get("source", "")).strip()
         raw_page = doc.get("page", 0)
-        page = int(raw_page) if isinstance(raw_page, (int, float, str)) else 0
+        try:
+            page = int(raw_page) if isinstance(raw_page, (int, float, str)) else 0
+        except (TypeError, ValueError):
+            page = 0
         if src and page > 0:
             by_source_page.setdefault((src.lower(), page), []).append(doc)
 
@@ -100,6 +103,7 @@ def _verify_claim_entailment(
     claim_text: str,
     matched_chunks: list[dict],
     use_llm: bool = True,
+    structured_generator=None,
 ) -> ClaimSupportVerdict:
     """Step 2 (Semantic Entailment): Check whether cited passages actually support or contradict the claim."""
     if not matched_chunks:
@@ -148,13 +152,15 @@ def _verify_claim_entailment(
         f"GENERATED CLAIM:\n{claim_text}\n\n"
         f"CITED CONTRACT PASSAGES:\n{combined_evidence}"
     )
-    return generate_structured([prompt], ClaimSupportVerdict)
+    generator = structured_generator or generate_structured
+    return generator([prompt], ClaimSupportVerdict)
 
 
 def verify_contract_citations(
     text: str,
     retrieved_pages: list[dict],
     use_llm: bool = True,
+    structured_generator=None,
 ) -> dict[str, Any]:
     """Verify citation existence + provenance separately from semantic claim support (SUPPORTED/CONTRADICTED/INSUFFICIENT_EVIDENCE)."""
     existence = verify_citation_existence(text, retrieved_pages)
@@ -192,7 +198,12 @@ def verify_contract_citations(
             "is_valid": False,
         }
 
-    entailment = _verify_claim_entailment(text, matched_chunks, use_llm=use_llm)
+    entailment = _verify_claim_entailment(
+        text,
+        matched_chunks,
+        use_llm=use_llm,
+        structured_generator=structured_generator,
+    )
     is_supported = entailment.support_status == "SUPPORTED"
     unverified_reasons = [] if is_supported else [f"{entailment.support_status}: {entailment.rationale}"]
 

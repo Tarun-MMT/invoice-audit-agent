@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
+from core.security import redact_secrets
+
 _RESERVED_RECORD_ATTRS = frozenset(
     {
         "args",
@@ -41,9 +43,12 @@ _RESERVED_RECORD_ATTRS = frozenset(
 
 
 def _redact_secrets(value: Any) -> Any:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if isinstance(value, str) and api_key and api_key in value:
-        return value.replace(api_key, "***REDACTED***")
+    if isinstance(value, str):
+        scrubbed = redact_secrets(value)
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if api_key and api_key in scrubbed:
+            scrubbed = scrubbed.replace(api_key, "***REDACTED***")
+        return scrubbed
     if isinstance(value, dict):
         return {k: _redact_secrets(v) for k, v in value.items()}
     if isinstance(value, list):

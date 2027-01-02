@@ -1,21 +1,20 @@
 import shutil
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from core.gemini_client import DB_PATH
+from core.config import DB_PATH
+from core.exceptions import DuplicateSettlementError
 from core.models import to_money
 from core.security import compute_audit_hash
 
 
-class DuplicateSettlementError(ValueError):
-    pass
-
-
 class POLedger:
     def __init__(self, db_path: Path = DB_PATH):
-        self.db_path = db_path
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_tables()
 
     def _connect(self) -> sqlite3.Connection:
@@ -24,6 +23,18 @@ class POLedger:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA busy_timeout = 5000;")
         return conn
+
+    @contextmanager
+    def _session(self):
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     @staticmethod
     def _money_str(value: Decimal | float | str) -> str:
@@ -184,7 +195,7 @@ class POLedger:
         if not invoice_number or not invoice_number.strip():
             raise ValueError("invoice_number cannot be empty")
         clean_inv = invoice_number.strip()
-        with self._connect() as conn:
+        with self._session() as conn:
             if vendor_name and vendor_name.strip():
                 row = conn.execute(
                     """
@@ -207,7 +218,7 @@ class POLedger:
     def get_po_details(self, po_number: str) -> dict | None:
         if not po_number or not po_number.strip():
             return None
-        with self._connect() as conn:
+        with self._session() as conn:
             po_row = conn.execute(
                 "SELECT * FROM purchase_orders WHERE LOWER(po_number) = LOWER(?)",
                 (po_number.strip(),),
@@ -323,7 +334,8 @@ class POLedger:
         overcharge_str = self._money_str(overcharge_amount)
         now_iso = datetime.now(UTC).isoformat()
 
-        with self._connect() as conn:
+        with self._session() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
             prev = conn.execute("SELECT entry_hash FROM audit_history ORDER BY id DESC LIMIT 1").fetchone()
             prev_hash = prev["entry_hash"] if prev and prev["entry_hash"] else "GENESIS"
             payload = f"{vendor_name.strip()}|{invoice_number.strip()}|{clean_po}|{decision.strip()}|{overcharge_str}|{reviewer_id.strip()}|{now_iso}"
@@ -353,7 +365,7 @@ class POLedger:
 
     def verify_audit_log_integrity(self) -> tuple[bool, str]:
         """Item #147: Verify the SHA-256 hash chain across all audit_history rows."""
-        with self._connect() as conn:
+        with self._session() as conn:
             rows = conn.execute("SELECT * FROM audit_history ORDER BY id ASC").fetchall()
         prev_hash = "GENESIS"
         for r in rows:
@@ -367,14 +379,28 @@ class POLedger:
         return True, f"Verified {len(rows)} audit log entries."
 
     def purge_expired_records(self, retention_days: int = 2555) -> int:
-        """Item #148: Enforce data retention policy (default 7 years / 2555 days for GST compliance)."""
         if retention_days < 1:
             raise ValueError("retention_days must be at least 1")
         cutoff = datetime.now(UTC).timestamp() - (retention_days * 86400)
         cutoff_iso = datetime.fromtimestamp(cutoff, tz=UTC).isoformat()
-        with self._connect() as conn:
+        with self._session() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
             cur = conn.execute("DELETE FROM audit_history WHERE reviewed_at < ?", (cutoff_iso,))
-            return cur.rowcount
+            deleted = cur.rowcount
+            if deleted > 0:
+                remaining = conn.execute("SELECT * FROM audit_history ORDER BY id ASC").fetchall()
+                prev_hash = "GENESIS"
+                for r in remaining:
+                    if not r["entry_hash"]:
+                        continue
+                    payload = (
+                        f"{r['vendor_name']}|{r['invoice_number']}|{r['po_number']}|"
+                        f"{r['decision']}|{r['overcharge_amount']}|{r['reviewer_id']}|{r['reviewed_at']}"
+                    )
+                    new_hash = compute_audit_hash(prev_hash, payload)
+                    conn.execute("UPDATE audit_history SET entry_hash = ? WHERE id = ?", (new_hash, r["id"]))
+                    prev_hash = new_hash
+        return deleted
 
     def get_audit_history(
         self,
@@ -382,7 +408,7 @@ class POLedger:
         invoice_number: str | None = None,
         limit: int = 50,
     ) -> list[dict]:
-        with self._connect() as conn:
+        with self._session() as conn:
             if vendor_name and invoice_number:
                 rows = conn.execute(
                     """
@@ -431,7 +457,7 @@ class POLedger:
         iso_date = (
             received_date.isoformat() if isinstance(received_date, date) else str(received_date).strip()
         )
-        with self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO goods_receipts (grn_number, po_number, sku, received_qty, unit_of_measure, received_date)
@@ -465,7 +491,7 @@ class POLedger:
             approved_date.isoformat() if isinstance(approved_date, date) else str(approved_date).strip()
         )
         price_str = self._money_str(amended_unit_price) if amended_unit_price is not None else None
-        with self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO po_amendments (po_number, sku, amended_qty, amended_unit_price, amended_tax_rate, amendment_ref, approved_date)
@@ -486,7 +512,7 @@ class POLedger:
         """Return ordered_qty, received_qty (GRN), prior_invoiced_qty, and latest PO amendment for a SKU."""
         clean_po = po_number.strip()
         clean_sku = sku.strip().upper()
-        with self._connect() as conn:
+        with self._session() as conn:
             grn_rows = conn.execute(
                 "SELECT grn_number, received_qty FROM goods_receipts WHERE LOWER(po_number) = LOWER(?) AND UPPER(sku) = ?",
                 (clean_po, clean_sku),
@@ -526,7 +552,7 @@ class POLedger:
         status: str = "SETTLED",
     ) -> None:
         now_iso = datetime.now(UTC).isoformat()
-        with self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO invoiced_line_history (po_number, vendor_name, invoice_number, sku, billed_qty, status, recorded_at)
@@ -556,6 +582,8 @@ class POLedger:
             check_conn.close()
 
         safety_backup = self.backup_database()
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.db_path}{suffix}").unlink(missing_ok=True)
         shutil.copy2(backup_path, self.db_path)
         self._init_tables()
         return safety_backup

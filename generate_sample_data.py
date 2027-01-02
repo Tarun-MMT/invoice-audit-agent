@@ -97,7 +97,7 @@ def seed_contracts(contracts_dir: Path = CONTRACTS_DIR) -> None:
         [
             "# MASTER SUPPLY AGREEMENT - APEX ENTERPRISE SUPPLIES PVT LTD",
             "Contract ID: MSA-APEX-2026 | Effective: 2026-01-01 to 2026-12-31",
-            "Vendor GSTIN: 33AABCA4821M1Z5",
+            "Vendor GSTIN: 33AABCA4821M1ZU",
             "",
             "# Section 1: Locked Schedule of Rates (INR, Exclusive of 18% GST)",
             "1.1 SKU-NET-01 (Managed Gigabit Switch 24-Port): Fixed unit rate INR 1,200.00.",
@@ -137,12 +137,12 @@ def seed_sample_bills(bills_dir: Path = BILLS_DIR) -> None:
         bills_dir / "INV-APEX-8842_clean.pdf",
         [
             "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-            "GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-APEX-8842 | Date: 2026-12-02",
+            "GSTIN: 33AABCA4821M1ZU | Invoice No: INV-APEX-8842 | Date: 2026-12-02",
             "PO Reference: PO-2026-101 | Currency: INR",
             "",
             "Line Items:",
             "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 5 | Unit: 1200.00 | GST 18% | Total: 7080.00",
-            "2) SKU-CAB-04 | Cat6 Shielded Patch Cable Box (100m) | Qty: 10 | Unit: 450.00 | GST 18% | Total: 5310.00",
+            "2) SKU-CAB-04 | Cat6 Shielded Patch Cable Box (100m) | Qty: 10 | UOM: PCS | Unit: 450.00 | GST 18% | Total: 5310.00",
             "",
             "Subtotal: 10500.00 | Total GST (18%): 1890.00 | Grand Total: 12390.00",
         ],
@@ -151,7 +151,7 @@ def seed_sample_bills(bills_dir: Path = BILLS_DIR) -> None:
         bills_dir / "INV-APEX-8801_duplicate.pdf",
         [
             "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-            "GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-APEX-8801 | Date: 2026-11-20",
+            "GSTIN: 33AABCA4821M1ZU | Invoice No: INV-APEX-8801 | Date: 2026-11-20",
             "PO Reference: PO-2026-101 | Currency: INR",
             "",
             "Line Items:",
@@ -165,7 +165,7 @@ def seed_sample_bills(bills_dir: Path = BILLS_DIR) -> None:
         bills_dir / "INV-APEX-8850_price_hike.pdf",
         [
             "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-            "GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-APEX-8850 | Date: 2026-12-08",
+            "GSTIN: 33AABCA4821M1ZU | Invoice No: INV-APEX-8850 | Date: 2026-12-08",
             "PO Reference: PO-2026-101 | Currency: INR",
             "",
             "Line Items:",
@@ -246,7 +246,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     f"1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: {qty} | Unit: 1200.00 | GST 18% | Total: {tot}",
                     f"Subtotal: {sub} | Total GST (18%): {tax} | Grand Total: {tot}",
@@ -279,7 +279,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     f"1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: {qty} | Unit: {billed_rate} | GST 18% | Total: {tot}",
                     f"Subtotal: {sub} | Total GST (18%): {tax} | Grand Total: {tot}",
@@ -311,7 +311,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     f"1) SKU-CAB-04 | Cat6 Shielded Patch Cable Box (100m) | Qty: {billed_qty} | Unit: 450.00 | GST 18% | Total: {tot}",
                     f"Subtotal: {sub} | Total GST (18%): {tax} | Grand Total: {tot}",
@@ -337,7 +337,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    "GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-APEX-8801 | Date: 2026-11-20",
+                    "GSTIN: 33AABCA4821M1ZU | Invoice No: INV-APEX-8801 | Date: 2026-11-20",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 5 | Unit: 1200.00 | GST 18% | Total: 7080.00",
                     "Subtotal: 6000.00 | Total GST (18%): 1080.00 | Grand Total: 7080.00",
@@ -389,7 +389,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 5 | Unit: 1200.00 | GST 28% | Total: 7680.00",
                     "Subtotal: 6000.00 | Total GST (28%): 1680.00 | Grand Total: 7680.00",
@@ -414,7 +414,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 5 | Unit: 1200.00 | GST 18% | Total: 7080.00",
                     "Subtotal: 6000.00 | Total GST (18%): 1950.00 | Grand Total: 7950.00",
@@ -440,7 +440,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 5 | Unit: 1400.00 | GST 18% | Total: 8260.00",
                     "2) SKU-CAB-04 | Cat6 Shielded Patch Cable Box (100m) | Qty: 12 | Unit: 450.00 | GST 18% | Total: 6372.00",
@@ -467,7 +467,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-MISSING | Currency: INR",
                     "1) SKU-NET-01 | Managed Gigabit Switch 24-Port | Qty: 2 | Unit: 1200.00 | GST 18% | Total: 2832.00",
                     "Subtotal: 2400.00 | Total GST (18%): 432.00 | Grand Total: 2832.00",
@@ -493,7 +493,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SYN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-UNLISTED-99 | Custom Rack Mount Kit | Qty: 1 | Unit: 3000.00 | GST 18% | Total: 3540.00",
                     "Subtotal: 3000.00 | Total GST (18%): 540.00 | Grand Total: 3540.00",
@@ -519,7 +519,7 @@ def generate_synthetic_benchmark_suite(
                 output_dir / fname,
                 [
                     "# TAX INVOICE - APEX ENTERPRISE SUPPLIES PVT LTD",
-                    f"GSTIN: 33AABCA4821M1Z5 | Invoice No: INV-SCN-{idx:04d} | Date: {inv_date}",
+                    f"GSTIN: 33AABCA4821M1ZU | Invoice No: INV-SCN-{idx:04d} | Date: {inv_date}",
                     "PO Reference: PO-2026-101 | Currency: INR",
                     "1) SKU-CAB-04 | Cat6 Shielded Patch Cable Box (100m) | Qty: 5 | Unit: 450.00 | GST 18% | Total: 2655.00",
                     "Subtotal: 2250.00 | Total GST (18%): 405.00 | Grand Total: 2655.00",

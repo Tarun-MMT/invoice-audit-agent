@@ -100,19 +100,19 @@ DEFAULT_GROUND_TRUTH: list[dict[str, Any]] = [
 
 RETRIEVAL_EVAL_QUERIES: list[dict[str, str]] = [
     {
-        "query": "FEE-RUSH-99 rush handling surcharge prohibited",
-        "vendor_name": "VeloTech Cloud & Infra",
-        "expected_substring": "FEE-RUSH-99",
+        "query": "express fuel rush handling surcharge prohibited",
+        "vendor_name": "VeloTech Cloud & Infra Ltd",
+        "expected_substring": "rush handling",
     },
     {
         "query": "SKU-NET-01 unit price lock rate",
-        "vendor_name": "Apex Office Supplies Pvt Ltd",
+        "vendor_name": "Apex Enterprise Supplies Pvt Ltd",
         "expected_substring": "SKU-NET-01",
     },
     {
-        "query": "Clause 4.2 payment terms or surcharge penalty",
-        "vendor_name": "Apex Office Supplies Pvt Ltd",
-        "expected_substring": "4.",
+        "query": "Clause 2.2 duplicate invoice void non-payable",
+        "vendor_name": "Apex Enterprise Supplies Pvt Ltd",
+        "expected_substring": "2.2",
     },
 ]
 

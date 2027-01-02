@@ -1,3 +1,4 @@
+import math
 import re
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -5,9 +6,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-MONEY_QUANT = Decimal("0.01")
-RATE_QUANT = Decimal("0.01")
-ROUNDING_POLICY = ROUND_HALF_UP
 MONEY_QUANT = Decimal("0.01")
 RATE_QUANT = Decimal("0.01")
 ROUNDING_POLICY = ROUND_HALF_UP
@@ -52,9 +50,19 @@ def normalize_uom(value: str | None) -> str:
 
 def to_money(value: Decimal | float | str) -> Decimal:
     """Convert any numeric input safely via str() and round to 2 decimal places (ROUND_HALF_UP)."""
+    if value is None or isinstance(value, bool):
+        raise ValueError("Monetary value cannot be None or boolean.")
     if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"Monetary value must be finite (got {value}).")
         return value.quantize(MONEY_QUANT, rounding=ROUNDING_POLICY)
-    return Decimal(str(value)).quantize(MONEY_QUANT, rounding=ROUNDING_POLICY)
+    cleaned = str(value).strip()
+    if not cleaned:
+        raise ValueError("Monetary value cannot be empty.")
+    dec = Decimal(cleaned)
+    if not dec.is_finite():
+        raise ValueError(f"Monetary value must be finite (got {value}).")
+    return dec.quantize(MONEY_QUANT, rounding=ROUNDING_POLICY)
 
 
 def apply_gst_inclusive(pre_tax_amount: Decimal, tax_rate_pct: Decimal) -> Decimal:
@@ -257,8 +265,8 @@ class LineItem(BaseModel):
     @field_validator("quantity", mode="after")
     @classmethod
     def _validate_non_zero_quantity(cls, v: float) -> float:
-        if v == 0:
-            raise ValueError("quantity cannot be zero")
+        if not math.isfinite(v) or v == 0:
+            raise ValueError("quantity must be a finite non-zero number")
         return v
 
     @field_validator("tax_rate", mode="after")
@@ -307,6 +315,13 @@ class ExtractedInvoice(BaseModel):
     def _coerce_decimal(cls, v):
         return to_money(v)
 
+    @field_validator("shipping_amount", "header_discount", mode="after")
+    @classmethod
+    def _validate_non_negative_header_money(cls, v: Decimal, info) -> Decimal:
+        if v < Decimal("0.00"):
+            raise ValueError(f"{info.field_name} cannot be negative (got {v})")
+        return v
+
     @field_validator("vendor_gstin", mode="before")
     @classmethod
     def _normalize_gstin(cls, v: str | None) -> str | None:
@@ -349,10 +364,16 @@ class ExtractedInvoice(BaseModel):
                     f"Standard INVOICE cannot contain zero or negative quantities (SKUs: {', '.join(bad_items)}). "
                     "Classify returns as CREDIT_NOTE."
                 )
-        elif self.document_type == "CREDIT_NOTE" and (
-            all(item.quantity > 0 for item in self.line_items) and self.grand_total >= Decimal("0.00")
-        ):
-            raise ValueError("CREDIT_NOTE must have negative return quantities or a negative grand_total.")
+        elif self.document_type == "CREDIT_NOTE":
+            has_neg_item = any(item.quantity < 0 for item in self.line_items)
+            if not has_neg_item and self.grand_total >= Decimal("0.00"):
+                raise ValueError(
+                    "CREDIT_NOTE must have negative return quantities or a negative grand_total."
+                )
+            if has_neg_item and self.grand_total > Decimal("0.00"):
+                raise ValueError(
+                    "CREDIT_NOTE with negative return quantities cannot have a positive grand_total."
+                )
         return self
 
 

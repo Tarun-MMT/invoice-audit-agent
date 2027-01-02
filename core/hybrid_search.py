@@ -8,8 +8,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import chromadb
 import fitz
-from google.genai import types
+from PIL import Image
 
 from core.gemini_client import (
     CHROMA_DIR,
@@ -19,13 +20,11 @@ from core.gemini_client import (
     call_with_retry,
     get_embedding,
     get_gemini_client,
-    redact_sensitive,
 )
+from core.observability import get_logger
+from core.security import sanitize_untrusted_text
 
-SECTION_HEADING_RE = re.compile(
-    r"^(?:Section\s+\d+(?:\.\d+)*[:.\-\s]*.*|\d+\.\d+(?:\.\d+)*\s+.*)$",
-    re.IGNORECASE,
-)
+LOGGER = get_logger(__name__)
 CLAUSE_SUBHEADING_RE = re.compile(r"^(\d+\.\d+(?:\.\d+)*)\b")
 SKU_PATTERN = re.compile(r"\b(?:SKU|FEE|ITEM)-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", re.IGNORECASE)
 VENDOR_SUFFIX_RE = re.compile(
@@ -34,117 +33,20 @@ VENDOR_SUFFIX_RE = re.compile(
 )
 
 
-class LocalDenseCollection:
-    """Small persistent cosine-similarity collection with a Chroma-compatible API."""
-
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self.path.mkdir(parents=True, exist_ok=True)
-        self.store_path = self.path / "dense_vectors.json"
-        self.entries: dict[str, dict] = self._load()
-
-    def _load(self) -> dict[str, dict]:
-        if not self.store_path.exists():
-            return {}
-        try:
-            data = json.loads(self.store_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (json.JSONDecodeError, OSError):
-            return {}
-
-    def _save(self) -> None:
-        self.store_path.write_text(json.dumps(self.entries, indent=2), encoding="utf-8")
-
-    def count(self) -> int:
-        return len(self.entries)
-
-    def upsert(
-        self,
-        ids: list[str],
-        embeddings: list[list[float]],
-        documents: list[str],
-        metadatas: list[dict],
-    ) -> None:
-        for doc_id, embedding, document, metadata in zip(ids, embeddings, documents, metadatas, strict=False):
-            self.entries[doc_id] = {
-                "embedding": embedding,
-                "document": document,
-                "metadata": dict(metadata),
-            }
-        self._save()
-
-    def get(
-        self,
-        where: dict[str, str] | None = None,
-        include: list[str] | None = None,
-    ) -> dict:
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict] = []
-        for doc_id, entry in self.entries.items():
-            metadata = entry["metadata"]
-            if where and any(metadata.get(key) != value for key, value in where.items()):
-                continue
-            ids.append(doc_id)
-            documents.append(entry["document"])
-            metadatas.append(metadata)
-        return {"ids": ids, "documents": documents, "metadatas": metadatas}
-
-    @staticmethod
-    def _cosine(left: list[float], right: list[float]) -> float:
-        if not left or not right or len(left) != len(right):
-            return 1.0
-        dot = sum(a * b for a, b in zip(left, right, strict=False))
-        left_norm = math.sqrt(sum(a * a for a in left))
-        right_norm = math.sqrt(sum(b * b for b in right))
-        if left_norm == 0 or right_norm == 0:
-            return 1.0
-        similarity = dot / (left_norm * right_norm)
-        return 1.0 - max(-1.0, min(1.0, similarity))
-
-    def query(
-        self,
-        query_embeddings: list[list[float]],
-        n_results: int,
-        where: dict[str, str] | None = None,
-        include: list[str] | None = None,
-    ) -> dict:
-        query_embedding = query_embeddings[0] if query_embeddings else []
-        candidates = []
-        for doc_id, entry in self.entries.items():
-            metadata = entry["metadata"]
-            if where and any(metadata.get(key) != value for key, value in where.items()):
-                continue
-            distance = self._cosine(query_embedding, entry["embedding"])
-            candidates.append((doc_id, entry, distance))
-        candidates.sort(key=lambda item: item[2])
-        selected = candidates[:n_results]
-        return {
-            "ids": [[doc_id for doc_id, _, _ in selected]],
-            "documents": [[entry["document"] for _, entry, _ in selected]],
-            "metadatas": [[entry["metadata"] for _, entry, _ in selected]],
-            "distances": [[distance for _, _, distance in selected]],
-        }
-
-    def delete(self, ids: list[str]) -> None:
-        for doc_id in ids:
-            self.entries.pop(doc_id, None)
-        self._save()
-
-
 def resolve_image_path(stored_path: str) -> Path:
     """Resolve stored Windows or Linux image paths dynamically relative to RENDERED_DIR."""
     return RENDERED_DIR / ntpath.basename(stored_path)
 
 
 def normalize_vendor_key(vendor_name: str | None) -> str:
-    """Normalize a vendor name or contract filename into a canonical vendor slug for strict isolation."""
     if not vendor_name:
         return ""
     cleaned = re.sub(r"\.(pdf|png|jpg|jpeg)$", "", vendor_name.strip(), flags=re.IGNORECASE)
     cleaned = cleaned.replace("_", " ").replace("-", " ")
-    cleaned = VENDOR_SUFFIX_RE.sub(" ", cleaned)
-    tokens = re.findall(r"[a-z0-9]+", cleaned.lower())
+    stripped = VENDOR_SUFFIX_RE.sub(" ", cleaned)
+    tokens = re.findall(r"[a-z0-9]+", stripped.lower())
+    if not tokens:
+        tokens = re.findall(r"[a-z0-9]+", cleaned.lower())
     return "_".join(tokens)
 
 
@@ -219,8 +121,11 @@ def chunk_contract_page(page_text: str, page_num: int, max_chars: int = 900) -> 
 
 class ContractRetriever:
     def __init__(self, collection_name: str = "vendor_contracts", lexical_index_path: Path | None = None):
-        collection_dir = CHROMA_DIR / collection_name
-        self.collection = LocalDenseCollection(collection_dir)
+        self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+        self.collection = self.client.get_or_create_collection(
+            name=collection_name,
+            metadata={"hnsw:space": "cosine"},
+        )
         self.lexical_index_path = (
             Path(lexical_index_path)
             if lexical_index_path
@@ -245,29 +150,25 @@ class ContractRetriever:
     def _describe_visual_page(self, image_path: Path, source_name: str, page_num: int) -> str:
         """Transcribe tables, scanned text, or rate charts on a contract page using Gemini Vision."""
         client = get_gemini_client()
-        with fitz.open(image_path) as doc:
-            pix = doc[0].get_pixmap(matrix=fitz.Matrix(1, 1))
-            image_bytes = pix.tobytes("png")
-        prompt = (
-            f"Extract all text, rate tables, SKU codes, surcharge rules, and clauses from "
-            f"{source_name} (Page {page_num}) verbatim in clean structured text."
-        )
-        res = call_with_retry(
-            client.models.generate_content,
-            model=FLASH_MODEL,
-            contents=[
-                prompt,
-                types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
-            ],
-        )
-        return str(res.text).strip() if res and res.text else ""
+        with Image.open(image_path) as img:
+            prompt = (
+                f"Extract all text, rate tables, SKU codes, surcharge rules, and clauses from "
+                f"{source_name} (Page {page_num}) verbatim in clean structured text."
+            )
+            res = call_with_retry(
+                client.models.generate_content,
+                model=FLASH_MODEL,
+                contents=[prompt, img],
+            )
+            raw = str(res.text).strip() if res and res.text else ""
+            cleaned, _ = sanitize_untrusted_text(raw)
+            return cleaned
 
     def _infer_contract_vendor_key(self, first_page_text: str, pdf_path: Path) -> str:
-        """Infer canonical vendor_key from contract title/header, falling back to filename."""
-        for line in (first_page_text or "").splitlines()[:6]:
-            cleaned = line.lstrip("# ").strip()
-            if " - " in cleaned:
-                candidate = cleaned.split(" - ", 1)[1].strip()
+        lines = [ln.strip() for ln in (first_page_text or "").splitlines()[:6] if ln.strip()]
+        for idx, line in enumerate(lines):
+            if (idx == 0 or line.startswith("#")) and " - " in line:
+                candidate = line.lstrip("# ").split(" - ", 1)[1].strip()
                 key = normalize_vendor_key(candidate)
                 if key:
                     return key
@@ -297,76 +198,79 @@ class ContractRetriever:
         pdf_path = Path(pdf_path)
         file_hash = hashlib.sha256(pdf_path.read_bytes()).hexdigest()[:12]
         clean_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", pdf_path.stem)
+        RENDERED_DIR.mkdir(parents=True, exist_ok=True)
 
         self.remove_contract(pdf_path.name)
-
-        doc = fitz.open(pdf_path)
-        first_page_text = str(doc[0].get_text("text")).strip() if len(doc) > 0 else ""
-        vendor_key = self._infer_contract_vendor_key(first_page_text, pdf_path)
 
         indexed_chunks = 0
         chunks_map = self._lexical_cache.setdefault("chunks", {})
 
-        for idx in range(len(doc)):
-            page = doc[idx]
-            page_num = idx + 1
-            raw_text = str(page.get_text("text")).strip()
+        with fitz.open(pdf_path) as doc:
+            first_page_text = str(doc[0].get_text("text")).strip() if len(doc) > 0 else ""
+            vendor_key = self._infer_contract_vendor_key(first_page_text, pdf_path)
 
-            img_filename = f"{clean_stem}_{file_hash}_p{page_num}.png"
-            img_path = RENDERED_DIR / img_filename
-            if not img_path.exists():
-                pix = page.get_pixmap(dpi=dpi)
-                pix.save(str(img_path))
+            try:
+                for idx in range(len(doc)):
+                    page = doc[idx]
+                    page_num = idx + 1
+                    raw_text = str(page.get_text("text")).strip()
 
-            has_raster = len(page.get_images(full=True)) > 0
-            has_vector = len(page.get_drawings()) > 15
-            if len(raw_text) < 80 or has_raster or has_vector:
-                vision_text = self._describe_visual_page(img_path, pdf_path.name, page_num)
-                combined_text = f"{raw_text}\n\n{vision_text}".strip()
-            else:
-                combined_text = raw_text
+                    img_filename = f"{clean_stem}_{file_hash}_p{page_num}.png"
+                    img_path = RENDERED_DIR / img_filename
+                    if not img_path.exists():
+                        pix = page.get_pixmap(dpi=dpi)
+                        pix.save(str(img_path))
 
-            page_chunks = chunk_contract_page(combined_text, page_num=page_num)
-            if not page_chunks and combined_text:
-                page_chunks = [
-                    {
-                        "section": f"Page {page_num}",
-                        "clause": f"Page {page_num}",
-                        "page": page_num,
-                        "text": combined_text,
-                        "skus": extract_exact_skus(combined_text),
-                    }
-                ]
+                    has_raster = len(page.get_images(full=True)) > 0
+                    has_vector = len(page.get_drawings()) > 15
+                    if len(raw_text) < 80 or has_raster or has_vector:
+                        vision_text = self._describe_visual_page(img_path, pdf_path.name, page_num)
+                        combined_text = f"{raw_text}\n\n{vision_text}".strip()
+                    else:
+                        combined_text = raw_text
 
-            for c_idx, chunk in enumerate(page_chunks):
-                doc_id = f"{clean_stem}_{file_hash}_p{page_num}_c{c_idx + 1}"
-                skus_csv = ",".join(chunk["skus"])
-                meta = {
-                    "source": pdf_path.name,
-                    "vendor_key": vendor_key,
-                    "file_hash": file_hash,
-                    "page": page_num,
-                    "section": chunk["section"],
-                    "clause": chunk["clause"],
-                    "skus": skus_csv,
-                    "image_path": str(img_path),
-                }
-                embedding = get_embedding(chunk["text"], task_type="RETRIEVAL_DOCUMENT")
-                self.collection.upsert(
-                    ids=[doc_id],
-                    embeddings=[embedding],
-                    documents=[chunk["text"]],
-                    metadatas=[meta],
-                )
-                chunks_map[doc_id] = {
-                    **meta,
-                    "text": chunk["text"],
-                    "tokens": _tokenize(chunk["text"]),
-                }
-                indexed_chunks += 1
+                    combined_text, _ = sanitize_untrusted_text(combined_text)
+                    page_chunks = chunk_contract_page(combined_text, page_num=page_num)
+                    if not page_chunks and combined_text:
+                        page_chunks = [
+                            {
+                                "section": f"Page {page_num}",
+                                "clause": f"Page {page_num}",
+                                "page": page_num,
+                                "text": combined_text,
+                                "skus": extract_exact_skus(combined_text),
+                            }
+                        ]
 
-        doc.close()
-        self._save_lexical_index()
+                    for c_idx, chunk in enumerate(page_chunks):
+                        doc_id = f"{clean_stem}_{file_hash}_p{page_num}_c{c_idx + 1}"
+                        skus_csv = ",".join(chunk["skus"])
+                        meta = {
+                            "source": pdf_path.name,
+                            "vendor_key": vendor_key,
+                            "file_hash": file_hash,
+                            "page": page_num,
+                            "section": chunk["section"],
+                            "clause": chunk["clause"],
+                            "skus": skus_csv,
+                            "image_path": str(img_path),
+                        }
+                        embedding = get_embedding(chunk["text"], task_type="RETRIEVAL_DOCUMENT")
+                        self.collection.upsert(
+                            ids=[doc_id],
+                            embeddings=[embedding],
+                            documents=[chunk["text"]],
+                            metadatas=[meta],
+                        )
+                        chunks_map[doc_id] = {
+                            **meta,
+                            "text": chunk["text"],
+                            "tokens": _tokenize(chunk["text"]),
+                        }
+                        indexed_chunks += 1
+            finally:
+                self._save_lexical_index()
+
         return indexed_chunks
 
     def sync_contracts_folder(self, folder: Path = CONTRACTS_DIR) -> dict[str, list[str]]:
@@ -394,16 +298,12 @@ class ContractRetriever:
 
         for name, pdf_path in disk_by_name.items():
             current_hash = hashlib.sha256(pdf_path.read_bytes()).hexdigest()[:12]
-            try:
-                if name not in indexed_hashes:
-                    self.index_contract(pdf_path)
-                    indexed_list.append(name)
-                elif indexed_hashes[name] != current_hash:
-                    self.index_contract(pdf_path)
-                    updated_list.append(name)
-            except Exception as exc:
-                action = "Index" if name not in indexed_hashes else "Re-index"
-                print(f"[contract-sync] {action} failed for {name}: {redact_sensitive(str(exc))}")
+            if name not in indexed_hashes:
+                self.index_contract(pdf_path)
+                indexed_list.append(name)
+            elif indexed_hashes[name] != current_hash:
+                self.index_contract(pdf_path)
+                updated_list.append(name)
 
         return {"indexed": indexed_list, "updated": updated_list, "deleted": deleted_list}
 
@@ -483,8 +383,9 @@ class ContractRetriever:
                 where=where_filter,
                 include=["documents", "metadatas", "distances"],
             )
-        except Exception:
-            return []
+        except Exception as exc:
+            LOGGER.warning("chroma_query_failed", extra={"error": str(exc)})
+            raise
 
         dense_ids = (dense_res.get("ids") or [[]])[0]
         dense_docs = (dense_res.get("documents") or [[]])[0]
@@ -509,7 +410,7 @@ class ContractRetriever:
 
         chunks_map = self._lexical_cache.get("chunks", {})
         if not chunks_map:
-            raw_subset = self.collection.get(where=where_filter, include=["documents", "metadatas"])
+            raw_subset = self.collection.get(include=["documents", "metadatas"])
             for did, dtext, dmeta in zip(
                 raw_subset.get("ids") or [],
                 raw_subset.get("documents") or [],
@@ -547,7 +448,10 @@ class ContractRetriever:
 
             meta = meta_by_id.get(doc_id) or {}
             raw_page = meta.get("page", 0)
-            page_num = int(raw_page) if isinstance(raw_page, (int, float, str)) else 0
+            try:
+                page_num = int(raw_page) if isinstance(raw_page, (int, float, str)) else 0
+            except (TypeError, ValueError):
+                page_num = 0
             fused.append(
                 {
                     "id": doc_id,

@@ -1,9 +1,11 @@
 import hashlib
 import re
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 import fitz
+from PIL import Image, UnidentifiedImageError
 
 from core.config import DEFAULT_CONFIG
 from core.exceptions import DocumentValidationError
@@ -34,9 +36,8 @@ def save_validated_upload(
         if not raw_bytes.startswith(b"%PDF"):
             raise DocumentValidationError("Invalid PDF header: file content is not a valid PDF document.")
         try:
-            doc = fitz.open(stream=raw_bytes, filetype="pdf")
-            page_count = len(doc)
-            doc.close()
+            with fitz.open(stream=raw_bytes, filetype="pdf") as doc:
+                page_count = len(doc)
         except Exception as exc:
             raise DocumentValidationError(f"Corrupted or unreadable PDF document: {exc}") from exc
         if page_count == 0 or page_count > max_pages:
@@ -45,17 +46,15 @@ def save_validated_upload(
             )
     else:
         try:
-            image_type = ext.lstrip(".")
-            with fitz.open(stream=raw_bytes, filetype=image_type) as doc:
-                if len(doc) != 1:
-                    raise ValueError("Image must contain exactly one page")
-                doc[0].get_pixmap()
-        except Exception as exc:
+            with Image.open(BytesIO(raw_bytes)) as img:
+                img.verify()
+        except (UnidentifiedImageError, Exception) as exc:
             raise DocumentValidationError(f"Corrupted or invalid image content: {exc}") from exc
 
     safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", orig_path.stem).strip("_") or "upload"
     short_hash = hashlib.sha256(raw_bytes).hexdigest()[:8]
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / f"{safe_stem}_{stamp}_{short_hash}{ext}"
     dest.write_bytes(raw_bytes)
     return dest
@@ -116,20 +115,23 @@ def settle_invoice_payment(
     reviewer_id: str,
     decision_notes: str,
 ) -> None:
-    """Item #154: Atomically settle an approved invoice and log PAYMENT_RECORDED."""
+    """Item #154: Settle an approved invoice and log PAYMENT_RECORDED."""
     actor = reviewer_id.strip()
+    po_exists = bool(inv.po_number and ledger.get_po_details(inv.po_number))
+    settled_po = inv.po_number if po_exists else None
+
     ledger.record_approved_invoice(
         invoice_number=inv.invoice_number,
-        po_number=inv.po_number,
+        po_number=settled_po,
         vendor_name=inv.vendor_name,
         paid_amount=inv.grand_total,
         paid_date=inv.invoice_date,
         settled_by=actor,
     )
-    if inv.po_number:
+    if settled_po:
         for item in inv.line_items:
             ledger.record_invoiced_line(
-                po_number=inv.po_number,
+                po_number=settled_po,
                 vendor_name=inv.vendor_name,
                 invoice_number=inv.invoice_number,
                 sku=item.sku,

@@ -1,61 +1,44 @@
 import json
 import os
 import random
-import re
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT_DIR / "data"
-CONTRACTS_DIR = DATA_DIR / "contracts"
-BILLS_DIR = DATA_DIR / "sample_bills"
-RENDERED_DIR = DATA_DIR / "rendered_pages"
-CHROMA_DIR = Path(os.getenv("CHROMA_DB_DIR", str(DATA_DIR / "chroma_db")))
-DB_PATH = Path(os.getenv("PO_LEDGER_DB_PATH", str(DATA_DIR / "po_ledger.db")))
+from core.config import BILLS_DIR as BILLS_DIR
+from core.config import CHROMA_DIR as CHROMA_DIR
+from core.config import CONTRACTS_DIR as CONTRACTS_DIR
+from core.config import DATA_DIR as DATA_DIR
+from core.config import DB_PATH as DB_PATH
+from core.config import DEFAULT_CONFIG as DEFAULT_CONFIG
+from core.config import RENDERED_DIR as RENDERED_DIR
+from core.observability import get_logger
+from core.security import redact_secrets as redact_sensitive
 
-for folder in (CONTRACTS_DIR, BILLS_DIR, RENDERED_DIR, CHROMA_DIR):
-    folder.mkdir(parents=True, exist_ok=True)
+LOGGER = get_logger(__name__)
 
-load_dotenv(ROOT_DIR / ".env")
-
-# Item #82: Environment-configurable model identifiers with verified defaults
-FLASH_MODEL = os.getenv("GEMINI_FLASH_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+FLASH_MODEL = DEFAULT_CONFIG.extraction_model
 FALLBACK_FLASH_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
 ALLOW_MODEL_FALLBACK = os.getenv("GEMINI_ALLOW_FALLBACK", "false").strip().lower() in {"1", "true", "yes"}
-EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001").strip() or "gemini-embedding-001"
+EMBED_MODEL = DEFAULT_CONFIG.embedding_model
 REQUEST_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "45000"))
 
 T = TypeVar("T", bound=BaseModel)
 
-# Approximate USD pricing per 1M tokens for cost estimation (#86)
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.075, 0.30),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-flash-lite": (0.075, 0.30),
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.0-flash": (0.10, 0.40),
     "gemini-embedding-001": (0.02, 0.00),
+    "text-embedding-004": (0.02, 0.00),
 }
-
-SECRET_PATTERNS = (
-    re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),
-    re.compile(r"(?i)(api[_-]?key|token|authorization|secret)\s*[:=]\s*['\"]?[^\s'\",}]+"),
-)
-
-
-def redact_sensitive(text: str) -> str:
-    """Item #87: Strip API keys, bearer tokens, and raw credentials before logging or returning errors."""
-    cleaned = str(text or "")
-    for pat in SECRET_PATTERNS:
-        cleaned = pat.sub("[REDACTED_SECRET]", cleaned)
-    return cleaned
 
 
 class RetryExhaustedError(RuntimeError):
@@ -93,9 +76,9 @@ class AuditTelemetry:
         self.output_tokens += max(int(output_tokens or 0), 0)
 
         in_rate, out_rate = MODEL_PRICING_PER_1M.get(model, (0.15, 0.60))
-        call_cost = (
-            (self.prompt_tokens if False else max(int(prompt_tokens or 0), 0)) / 1_000_000.0
-        ) * in_rate + (max(int(output_tokens or 0), 0) / 1_000_000.0) * out_rate
+        in_tok = max(int(prompt_tokens or 0), 0)
+        out_tok = max(int(output_tokens or 0), 0)
+        call_cost = (in_tok / 1_000_000.0) * in_rate + (out_tok / 1_000_000.0) * out_rate
         self.estimated_cost_usd = round(self.estimated_cost_usd + call_cost, 6)
 
     def to_dict(self) -> dict[str, Any]:
@@ -126,9 +109,10 @@ def get_active_telemetry() -> AuditTelemetry | None:
 
 
 def set_gemini_client(client: Any | None) -> None:
-    """Inject a custom or mock client (Item #89) or reset the singleton when None."""
+    """Inject a custom or mock client or reset the singleton when None."""
     global _CLIENT_SINGLETON
     _CLIENT_SINGLETON = client
+    _VERIFIED_MODELS_CACHE.clear()
 
 
 def get_gemini_client() -> Any:
@@ -216,8 +200,14 @@ def call_with_retry(
                 ) from exc
             exp_cap = min(max_delay, base_delay * (2**attempt))
             jitter_wait = round(random.uniform(base_delay * 0.5, exp_cap), 2)
-            print(
-                f"[gemini-retry] Transient error ({safe_msg}); retrying in {jitter_wait}s (attempt {attempt + 1}/{max_retries})..."
+            LOGGER.warning(
+                "gemini_transient_retry",
+                extra={
+                    "attempt": attempt + 1,
+                    "max_retries": max_retries,
+                    "wait_s": jitter_wait,
+                    "error": safe_msg,
+                },
             )
             time.sleep(jitter_wait)
     raise RetryExhaustedError(f"Gemini API failed after {max_retries} attempts.") from last_exc
@@ -238,10 +228,12 @@ def _invoke_structured_once(client: Any, contents: list, schema: type[T], model:
         client.models.generate_content,
         model=model,
         contents=contents,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=schema,
-            temperature=0.0,
+        config=types.GenerateContentConfig.model_validate(
+            {
+                "response_mime_type": "application/json",
+                "response_schema": schema,
+                "temperature": 0.0,
+            }
         ),
     )
     latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -325,7 +317,7 @@ class MockGeminiClient:
         self.models = self
 
     def get(self, model: str) -> dict[str, str]:
-        if "invalid" in model.lower() or "3.5" in model:
+        if "invalid" in model.lower() or "9.9" in model:
             raise genai_errors.APIError(
                 404, {"error": {"message": f"Model {model} not found", "status": "NOT_FOUND"}}
             )

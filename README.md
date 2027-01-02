@@ -49,7 +49,7 @@ flowchart TD
 ## 📸 Demo & Walkthrough
 
 ### 🎥 Full Video Walkthrough
-https://github.com/user-attachments/assets/6e074b4d-3fac-44ac-baa1-4a1f92566b86
+https://githubusercontent.com
 
 ### 1. Approved Clean Invoice (`APPROVED`)
 ![Audit Approved Dashboard](docs/media/audit_approved.png)
@@ -103,7 +103,7 @@ invoice-audit-agent/
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/Tarun-MMT/invoice-audit-agent.git
+git clone https://github.com/Tarun-MMT/invoice-audit-agent
 cd invoice-audit-agent
 ```
 
@@ -126,8 +126,8 @@ Create a `.env` file in the project root:
 GEMINI_API_KEY=your_gemini_api_key_here
 
 # Optional overrides (defaults shown below)
-GEMINI_EXTRACTION_MODEL=gemini-3.5-flash-lite
-GEMINI_EMBEDDING_MODEL=text-embedding-004
+GEMINI_FLASH_MODEL=gemini-3.5-flash-lite
+GEMINI_EMBED_MODEL=gemini-embedding-001
 AUDIT_APP_PIN=
 ```
 *(Setting `AUDIT_APP_PIN` enables the AP Reviewer PIN login screen before entering the workspace.)*
@@ -182,7 +182,6 @@ ruff check .
 
 - **Docker:** Build and run using the included [`Dockerfile`](Dockerfile) (see [`DEPLOYMENT.md`](DEPLOYMENT.md) for full instructions).
 - **Security:** See [`security.md`](security.md) for upload validation, prompt injection mitigation, and audit log hash-chain details.
-- **Changelog:** See [`CHANGELOG.md`](CHANGELOG.md) for version history.
 
 ---
 

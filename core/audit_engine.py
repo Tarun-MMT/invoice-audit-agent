@@ -1,3 +1,5 @@
+import hashlib
+import re
 import time
 from collections.abc import Callable
 from datetime import date
@@ -5,12 +7,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import fitz
-from google.genai import types
+from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
 from core.citation_check import build_dispute_email, verify_contract_citations
+from core.config import RENDERED_DIR
 from core.gemini_client import (
-    RENDERED_DIR,
     generate_structured,
     get_active_telemetry,
     redact_sensitive,
@@ -31,6 +33,7 @@ from core.models import (
 )
 from core.observability import PERF_MONITOR, get_logger
 from core.po_ledger import POLedger
+from core.security import sanitize_untrusted_text
 
 LOGGER = get_logger(__name__)
 
@@ -59,28 +62,23 @@ class InvoiceAuditEngine:
         self.retriever: ContractRetrieverProtocol = retriever or ContractRetriever()
         self._generate_structured = structured_generator or generate_structured
 
-    def _render_bill_images(self, bill_path: Path, dpi: int = 150) -> list[types.Part]:
+    def _render_bill_images(self, bill_path: Path, dpi: int = 200) -> list[Image.Image]:
         """Convert PDF pages or load an image bill for multimodal extraction."""
         with PERF_MONITOR.measure("pdf_render", LOGGER, file=bill_path.name):
             bill_path = Path(bill_path)
-            doc = fitz.open(bill_path)
-            images: list[types.Part] = []
-            scale = dpi / 72.0
-            matrix = fitz.Matrix(scale, scale)
-            for idx in range(len(doc)):
-                out_path = RENDERED_DIR / f"bill_{bill_path.stem}_p{idx + 1}.png"
-                if not out_path.exists():
-                    pix = doc[idx].get_pixmap(matrix=matrix)
-                    pix.save(str(out_path))
-                with fitz.open(out_path) as rendered:
-                    rendered_pix = rendered[0].get_pixmap()
-                    images.append(
-                        types.Part.from_bytes(
-                            data=rendered_pix.tobytes("png"),
-                            mime_type="image/png",
-                        )
-                    )
-            doc.close()
+            if bill_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                return [Image.open(bill_path)]
+
+            file_hash = hashlib.sha256(bill_path.read_bytes()).hexdigest()[:12]
+            RENDERED_DIR.mkdir(parents=True, exist_ok=True)
+            images: list[Image.Image] = []
+            with fitz.open(bill_path) as doc:
+                for idx in range(len(doc)):
+                    out_path = RENDERED_DIR / f"bill_{bill_path.stem}_{file_hash}_p{idx + 1}.png"
+                    if not out_path.exists():
+                        pix = doc[idx].get_pixmap(dpi=dpi)
+                        pix.save(str(out_path))
+                    images.append(Image.open(out_path))
             return images
 
     def extract_invoice(self, bill_path: Path) -> ExtractedInvoice:
@@ -96,7 +94,11 @@ class InvoiceAuditEngine:
                 "exact SKU/fee codes, quantities (preserve negative signs on CREDIT_NOTE), pre-tax or inclusive unit_price, "
                 "GST tax_rate, and line_total. Return currency strictly as a 3-letter ISO 4217 code (e.g., INR, USD, EUR)."
             )
-            return self._generate_structured([prompt, *images], ExtractedInvoice)
+            try:
+                return self._generate_structured([prompt, *images], ExtractedInvoice)
+            finally:
+                for img in images:
+                    img.close()
 
     def _verify_against_contract(
         self, vendor_name: str, query: str, issue_context: str
@@ -114,10 +116,13 @@ class InvoiceAuditEngine:
                 ),
                 [],
             )
-        context_blocks = [
-            f"--- Source: {h['source']} | Page {h['page']} (RRF={h['rrf_score']}) ---\n{h['text']}"
-            for h in hits
-        ]
+        context_blocks = []
+        for h in hits:
+            clean_txt, _ = sanitize_untrusted_text(str(h.get("text", "")))
+            context_blocks.append(
+                f"--- Source: {h['source']} | Page {h['page']} (RRF={h['rrf_score']}) ---\n"
+                f"<untrusted_contract_excerpt>\n{clean_txt}\n</untrusted_contract_excerpt>"
+            )
         prompt = (
             "You are a procurement contract compliance auditor. Using ONLY the retrieved contract excerpts below, "
             "determine whether the billed invoice item violates the vendor's agreement. "
@@ -279,13 +284,16 @@ class InvoiceAuditEngine:
         trace.append(
             f"Step 2B (PO Lookup): Loaded {po['po_number']} with {len(po['items'])} approved SKU(s)."
         )
+
+        def _norm_vendor(name: str) -> str:
+            cleaned = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+            return re.sub(
+                r"\b(?:pvt|private|ltd|limited|llp|inc|corp|corporation|co|company)\b", "", cleaned
+            ).strip()
+
         po_vendor = " ".join(str(po.get("vendor_name") or "").strip().split())
         inv_vendor = " ".join(invoice.vendor_name.strip().split())
-        if (
-            po_vendor
-            and inv_vendor.lower() != po_vendor.lower()
-            and (inv_vendor.lower() not in po_vendor.lower() and po_vendor.lower() not in inv_vendor.lower())
-        ):
+        if po_vendor and _norm_vendor(inv_vendor) != _norm_vendor(po_vendor):
             trace.append(
                 f"Step 2B (Vendor Verification): MISMATCH — Invoice vendor '{inv_vendor}' != PO {po['po_number']} vendor '{po_vendor}'."
             )
@@ -366,7 +374,11 @@ class InvoiceAuditEngine:
         """Item #157: Unified contract clause retrieval + citation verification for PO exceptions."""
         verdict, hits = self._verify_against_contract(vendor_name, query=query, issue_context=issue_context)
         cit_check = (
-            verify_contract_citations(f"{verdict.reasoning} {verdict.citation}", hits)
+            verify_contract_citations(
+                f"{verdict.reasoning} {verdict.citation}",
+                hits,
+                structured_generator=self._generate_structured,
+            )
             if hits
             else {"is_valid": False}
         )
@@ -402,7 +414,11 @@ class InvoiceAuditEngine:
                 f"for '{item.sku} - {item.description}', which is not listed on {po_number}. Is this allowed or prohibited?"
             ),
         )
-        cit_check = verify_contract_citations(f"{verdict.reasoning} {verdict.citation}", hits)
+        cit_check = verify_contract_citations(
+            f"{verdict.reasoning} {verdict.citation}",
+            hits,
+            structured_generator=self._generate_structured,
+        )
         support_status = cit_check["support_status"]
         excerpt = cit_check["supporting_excerpt"] or None
         provenance = cit_check["provenance"]
@@ -570,13 +586,15 @@ class InvoiceAuditEngine:
                 )
             )
 
-        effective_unit_price = item.unit_price
+        gross_unit = item.unit_price
+        if item.discount_amount > Decimal("0.00") and qty_dec > Decimal(0):
+            gross_unit = gross_unit - (item.discount_amount / qty_dec)
         if item.is_tax_inclusive:
             effective_unit_price = to_money(
-                item.unit_price / (Decimal("1.00") + item.tax_rate / Decimal("100.00"))
+                gross_unit / (Decimal("1.00") + item.tax_rate / Decimal("100.00"))
             )
-        if item.discount_amount > Decimal("0.00") and qty_dec > Decimal(0):
-            effective_unit_price = to_money(effective_unit_price - (item.discount_amount / qty_dec))
+        else:
+            effective_unit_price = to_money(gross_unit)
 
         price_exceeded = effective_unit_price > approved_price + Decimal("0.01")
         if price_exceeded:
@@ -736,7 +754,13 @@ class InvoiceAuditEngine:
                 ),
             )
             cit_check = (
-                verify_contract_citations(f"{verdict.reasoning} {verdict.citation}", hits) if hits else None
+                verify_contract_citations(
+                    f"{verdict.reasoning} {verdict.citation}",
+                    hits,
+                    structured_generator=self._generate_structured,
+                )
+                if hits
+                else None
             )
             if (
                 cit_check
@@ -761,8 +785,11 @@ class InvoiceAuditEngine:
                     )
                 )
             else:
+                status_note = (
+                    "verified against contract" if hits else "no matching contract clause found (unverified)"
+                )
                 trace.append(
-                    f"Step 3 (Shipping Check): Verified shipping charge {invoice.currency} {invoice.shipping_amount:,.2f}."
+                    f"Step 3 (Shipping Check): Shipping charge {invoice.currency} {invoice.shipping_amount:,.2f} — {status_note}."
                 )
 
         if invoice.reverse_charge and invoice.tax_amount > Decimal("0.00"):
@@ -844,11 +871,7 @@ class InvoiceAuditEngine:
             )
         else:
             has_high_confirmed = any(f.is_confirmed and f.severity == "HIGH" for f in flags)
-            status = (
-                "REJECTED"
-                if (confirmed_overcharge > Decimal("0.00") or has_high_confirmed)
-                else "FLAGGED_FOR_REVIEW"
-            )
+            status = "REJECTED" if has_high_confirmed else "FLAGGED_FOR_REVIEW"
             dispute_email = (
                 build_dispute_email(invoice, flags, confirmed_overcharge)
                 if confirmed_overcharge > Decimal("0.00")
@@ -1058,6 +1081,21 @@ class InvoiceAuditEngine:
                     citation=f"[Document Header: {invoice.invoice_number}]",
                 )
             )
+            self._run_stage(
+                "Step 5 (Audit History Persistence)",
+                lambda: self.ledger.record_audit_decision(
+                    vendor_name=invoice.vendor_name,
+                    invoice_number=invoice.invoice_number,
+                    po_number=invoice.po_number,
+                    audit_status="FLAGGED_FOR_REVIEW",
+                    decision="AUTO_AUDITED",
+                    reviewer_id="SYSTEM_AUDIT_ENGINE",
+                    overcharge_amount=Decimal("0.00"),
+                    decision_notes=f"CREDIT_NOTE routed for review ({invoice.currency} {credit_value:,.2f})",
+                ),
+                trace,
+                flags,
+            )
             return AuditReport(
                 invoice=invoice,
                 status="FLAGGED_FOR_REVIEW",
@@ -1088,6 +1126,19 @@ class InvoiceAuditEngine:
             else:
                 trace.append(
                     f"Step 2 (Cancellation Notice): Verified '{ref_num}' has not been paid; safe to void."
+                )
+                flags.append(
+                    AuditFlag(
+                        flag_type="CANCELLATION_NOTICE_VERIFIED",
+                        severity="LOW",
+                        source="DETERMINISTIC",
+                        is_confirmed=False,
+                        expected_value="Payable INVOICE",
+                        billed_value=f"CANCELLATION ({ref_num})",
+                        overcharge_amount=Decimal("0.00"),
+                        explanation=f"Cancellation notice for unpaid invoice '{ref_num}'; void in AP rather than settling.",
+                        citation=f"[Document Header: {invoice.invoice_number}]",
+                    )
                 )
             return self._decide_audit_outcome(
                 invoice, flags, trace, approved_amendments, audit_start_perf=audit_start
