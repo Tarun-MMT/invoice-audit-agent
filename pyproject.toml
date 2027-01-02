@@ -1,4 +1,4 @@
-﻿[project]
+[project]
 name = "invoice-audit-agent"
 version = "1.0.0"
 description = "Agentic Indian GST Invoice & Contract Auditor with 3-Way PO/GRN Matching and Hybrid RRF"
