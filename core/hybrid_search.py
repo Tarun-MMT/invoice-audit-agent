@@ -20,6 +20,7 @@ from core.gemini_client import (
     call_with_retry,
     get_embedding,
     get_gemini_client,
+    redact_sensitive,
 )
 
 SECTION_HEADING_RE = re.compile(
@@ -294,12 +295,16 @@ class ContractRetriever:
 
         for name, pdf_path in disk_by_name.items():
             current_hash = hashlib.sha256(pdf_path.read_bytes()).hexdigest()[:12]
-            if name not in indexed_hashes:
-                self.index_contract(pdf_path)
-                indexed_list.append(name)
-            elif indexed_hashes[name] != current_hash:
-                self.index_contract(pdf_path)
-                updated_list.append(name)
+            try:
+                if name not in indexed_hashes:
+                    self.index_contract(pdf_path)
+                    indexed_list.append(name)
+                elif indexed_hashes[name] != current_hash:
+                    self.index_contract(pdf_path)
+                    updated_list.append(name)
+            except Exception as exc:
+                action = "Index" if name not in indexed_hashes else "Re-index"
+                print(f"[contract-sync] {action} failed for {name}: {redact_sensitive(str(exc))}")
 
         return {"indexed": indexed_list, "updated": updated_list, "deleted": deleted_list}
 

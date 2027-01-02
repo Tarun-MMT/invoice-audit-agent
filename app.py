@@ -40,7 +40,13 @@ if required_pin and not st.session_state.get("authenticated_user"):
 def init_services():
     ledger = POLedger()
     retriever = ContractRetriever()
-    retriever.sync_contracts_folder()
+    try:
+        retriever.sync_contracts_folder()
+    except Exception as exc:
+        st.warning(
+            "Contract indexing could not complete at startup. "
+            f"The app will continue; configure Gemini and use Sync Contracts Folder to retry. ({type(exc).__name__})"
+        )
     engine = InvoiceAuditEngine(ledger=ledger, retriever=retriever)
     return ledger, retriever, engine
 

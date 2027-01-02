@@ -24,7 +24,7 @@ streamlit run app.py
 ```bash
 docker build -t invoice-audit-agent:latest .
 docker run -d --name invoice-audit -p 8501:8501 --env-file .env \
-  -v "(pwd)/data:/app/data" -v "(pwd)/chroma_db:/app/chroma_db" \
+  -v "$(pwd)/data:/app/data" \
   invoice-audit-agent:latest
 ```
 

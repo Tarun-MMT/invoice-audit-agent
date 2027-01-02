@@ -18,8 +18,8 @@ DATA_DIR = ROOT_DIR / "data"
 CONTRACTS_DIR = DATA_DIR / "contracts"
 BILLS_DIR = DATA_DIR / "sample_bills"
 RENDERED_DIR = DATA_DIR / "rendered_pages"
-CHROMA_DIR = DATA_DIR / "chroma_db"
-DB_PATH = DATA_DIR / "procurement.db"
+CHROMA_DIR = Path(os.getenv("CHROMA_DB_DIR", str(DATA_DIR / "chroma_db")))
+DB_PATH = Path(os.getenv("PO_LEDGER_DB_PATH", str(DATA_DIR / "po_ledger.db")))
 
 for folder in (CONTRACTS_DIR, BILLS_DIR, RENDERED_DIR, CHROMA_DIR):
     folder.mkdir(parents=True, exist_ok=True)

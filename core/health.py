@@ -28,7 +28,7 @@ def check_system_health(
 ) -> HealthStatus:
     load_dotenv()
     resolved_db = db_path or Path(os.getenv("PO_LEDGER_DB_PATH", "data/po_ledger.db"))
-    resolved_chroma = chroma_dir or Path(os.getenv("CHROMA_DB_DIR", "chroma_db"))
+    resolved_chroma = chroma_dir or Path(os.getenv("CHROMA_DB_DIR", "data/chroma_db"))
     details: dict[str, str] = {}
 
     sqlite_ok = False

@@ -103,7 +103,7 @@ invoice-audit-agent/
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com
+git clone https://github.com/Tarun-MMT/invoice-audit-agent.git
 cd invoice-audit-agent
 ```
 

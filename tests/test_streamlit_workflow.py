@@ -41,7 +41,13 @@ def test_streamlit_app_renders_and_executes_audit_workflow():
         reasoning_trace=["All line items and GST rates match PO-2026-101."],
     )
 
-    with patch("core.audit_engine.InvoiceAuditEngine.audit_bill", return_value=mock_report):
+    with (
+        patch("core.audit_engine.InvoiceAuditEngine.audit_bill", return_value=mock_report),
+        patch(
+            "core.hybrid_search.ContractRetriever.sync_contracts_folder",
+            return_value={"indexed": [], "updated": [], "deleted": []},
+        ),
+    ):
         at = AppTest.from_file(APP_PATH, default_timeout=15)
         at.run()
         assert not at.exception
