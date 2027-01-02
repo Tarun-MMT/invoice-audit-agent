@@ -1,11 +1,9 @@
 import hashlib
 import re
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
 
 import fitz
-from PIL import Image, UnidentifiedImageError
 
 from core.config import DEFAULT_CONFIG
 from core.exceptions import DocumentValidationError
@@ -47,9 +45,12 @@ def save_validated_upload(
             )
     else:
         try:
-            img = Image.open(BytesIO(raw_bytes))
-            img.verify()
-        except (UnidentifiedImageError, Exception) as exc:
+            image_type = ext.lstrip(".")
+            with fitz.open(stream=raw_bytes, filetype=image_type) as doc:
+                if len(doc) != 1:
+                    raise ValueError("Image must contain exactly one page")
+                doc[0].get_pixmap()
+        except Exception as exc:
             raise DocumentValidationError(f"Corrupted or invalid image content: {exc}") from exc
 
     safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", orig_path.stem).strip("_") or "upload"

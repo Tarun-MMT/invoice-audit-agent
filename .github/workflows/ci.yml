@@ -70,14 +70,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip-audit -r requirements.txt --progress-spinner off \
-            --ignore-vuln CVE-2026-137940 \
-            --ignore-vuln PYSEC-2026-311 \
-            --ignore-vuln PYSEC-2026-3813 \
-            --ignore-vuln PYSEC-2026-3814 \
-            --ignore-vuln PYSEC-2026-3815 \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4404 \
-            --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
+            --ignore-vuln CVE-2026-137940
 
           

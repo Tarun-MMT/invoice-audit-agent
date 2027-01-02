@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import fitz
-from PIL import Image
+from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
 from core.citation_check import build_dispute_email, verify_contract_citations
@@ -59,21 +59,27 @@ class InvoiceAuditEngine:
         self.retriever: ContractRetrieverProtocol = retriever or ContractRetriever()
         self._generate_structured = structured_generator or generate_structured
 
-    def _render_bill_images(self, bill_path: Path, dpi: int = 150) -> list[Image.Image]:
+    def _render_bill_images(self, bill_path: Path, dpi: int = 150) -> list[types.Part]:
         """Convert PDF pages or load an image bill for multimodal extraction."""
         with PERF_MONITOR.measure("pdf_render", LOGGER, file=bill_path.name):
             bill_path = Path(bill_path)
-            if bill_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                return [Image.open(bill_path)]
-
             doc = fitz.open(bill_path)
-            images: list[Image.Image] = []
+            images: list[types.Part] = []
+            scale = dpi / 72.0
+            matrix = fitz.Matrix(scale, scale)
             for idx in range(len(doc)):
                 out_path = RENDERED_DIR / f"bill_{bill_path.stem}_p{idx + 1}.png"
                 if not out_path.exists():
-                    pix = doc[idx].get_pixmap(dpi=dpi)
+                    pix = doc[idx].get_pixmap(matrix=matrix)
                     pix.save(str(out_path))
-                images.append(Image.open(out_path))
+                with fitz.open(out_path) as rendered:
+                    rendered_pix = rendered[0].get_pixmap()
+                    images.append(
+                        types.Part.from_bytes(
+                            data=rendered_pix.tobytes("png"),
+                            mime_type="image/png",
+                        )
+                    )
             doc.close()
             return images
 

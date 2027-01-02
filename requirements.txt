@@ -1,9 +1,7 @@
 streamlit==1.68.0
 google-genai==3.9.0
 pydantic==2.14.4
-chromadb==1.5.9
 pymupdf==2.2
-pillow==13.0.0
 python-dotenv==1.2.4
 numpy==2.4.6
 pandas==3.1.2

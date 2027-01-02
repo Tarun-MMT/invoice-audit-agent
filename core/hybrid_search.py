@@ -8,9 +8,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-import chromadb
 import fitz
-from PIL import Image
+from google.genai import types
 
 from core.gemini_client import (
     CHROMA_DIR,
@@ -33,6 +32,104 @@ VENDOR_SUFFIX_RE = re.compile(
     r"\b(?:pvt|private|ltd|limited|llp|inc|corp|corporation|co|company|enterprise|enterprises|infra|supplies|cloud)\b",
     re.IGNORECASE,
 )
+
+
+class LocalDenseCollection:
+    """Small persistent cosine-similarity collection with a Chroma-compatible API."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.store_path = self.path / "dense_vectors.json"
+        self.entries: dict[str, dict] = self._load()
+
+    def _load(self) -> dict[str, dict]:
+        if not self.store_path.exists():
+            return {}
+        try:
+            data = json.loads(self.store_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    def _save(self) -> None:
+        self.store_path.write_text(json.dumps(self.entries, indent=2), encoding="utf-8")
+
+    def count(self) -> int:
+        return len(self.entries)
+
+    def upsert(
+        self,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict],
+    ) -> None:
+        for doc_id, embedding, document, metadata in zip(ids, embeddings, documents, metadatas, strict=False):
+            self.entries[doc_id] = {
+                "embedding": embedding,
+                "document": document,
+                "metadata": dict(metadata),
+            }
+        self._save()
+
+    def get(
+        self,
+        where: dict[str, str] | None = None,
+        include: list[str] | None = None,
+    ) -> dict:
+        ids: list[str] = []
+        documents: list[str] = []
+        metadatas: list[dict] = []
+        for doc_id, entry in self.entries.items():
+            metadata = entry["metadata"]
+            if where and any(metadata.get(key) != value for key, value in where.items()):
+                continue
+            ids.append(doc_id)
+            documents.append(entry["document"])
+            metadatas.append(metadata)
+        return {"ids": ids, "documents": documents, "metadatas": metadatas}
+
+    @staticmethod
+    def _cosine(left: list[float], right: list[float]) -> float:
+        if not left or not right or len(left) != len(right):
+            return 1.0
+        dot = sum(a * b for a, b in zip(left, right, strict=False))
+        left_norm = math.sqrt(sum(a * a for a in left))
+        right_norm = math.sqrt(sum(b * b for b in right))
+        if left_norm == 0 or right_norm == 0:
+            return 1.0
+        similarity = dot / (left_norm * right_norm)
+        return 1.0 - max(-1.0, min(1.0, similarity))
+
+    def query(
+        self,
+        query_embeddings: list[list[float]],
+        n_results: int,
+        where: dict[str, str] | None = None,
+        include: list[str] | None = None,
+    ) -> dict:
+        query_embedding = query_embeddings[0] if query_embeddings else []
+        candidates = []
+        for doc_id, entry in self.entries.items():
+            metadata = entry["metadata"]
+            if where and any(metadata.get(key) != value for key, value in where.items()):
+                continue
+            distance = self._cosine(query_embedding, entry["embedding"])
+            candidates.append((doc_id, entry, distance))
+        candidates.sort(key=lambda item: item[2])
+        selected = candidates[:n_results]
+        return {
+            "ids": [[doc_id for doc_id, _, _ in selected]],
+            "documents": [[entry["document"] for _, entry, _ in selected]],
+            "metadatas": [[entry["metadata"] for _, entry, _ in selected]],
+            "distances": [[distance for _, _, distance in selected]],
+        }
+
+    def delete(self, ids: list[str]) -> None:
+        for doc_id in ids:
+            self.entries.pop(doc_id, None)
+        self._save()
 
 
 def resolve_image_path(stored_path: str) -> Path:
@@ -122,11 +219,8 @@ def chunk_contract_page(page_text: str, page_num: int, max_chars: int = 900) -> 
 
 class ContractRetriever:
     def __init__(self, collection_name: str = "vendor_contracts", lexical_index_path: Path | None = None):
-        self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-        self.collection = self.client.get_or_create_collection(
-            name=collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
+        collection_dir = CHROMA_DIR / collection_name
+        self.collection = LocalDenseCollection(collection_dir)
         self.lexical_index_path = (
             Path(lexical_index_path)
             if lexical_index_path
@@ -151,7 +245,9 @@ class ContractRetriever:
     def _describe_visual_page(self, image_path: Path, source_name: str, page_num: int) -> str:
         """Transcribe tables, scanned text, or rate charts on a contract page using Gemini Vision."""
         client = get_gemini_client()
-        img = Image.open(image_path)
+        with fitz.open(image_path) as doc:
+            pix = doc[0].get_pixmap(matrix=fitz.Matrix(1, 1))
+            image_bytes = pix.tobytes("png")
         prompt = (
             f"Extract all text, rate tables, SKU codes, surcharge rules, and clauses from "
             f"{source_name} (Page {page_num}) verbatim in clean structured text."
@@ -159,7 +255,10 @@ class ContractRetriever:
         res = call_with_retry(
             client.models.generate_content,
             model=FLASH_MODEL,
-            contents=[prompt, img],
+            contents=[
+                prompt,
+                types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
+            ],
         )
         return str(res.text).strip() if res and res.text else ""
 
